@@ -27,12 +27,23 @@ jobs:
           # Result is also written as annotations (shown on the run page and readable through the API).
           if [ $code -ne 0 ]; then
             echo "::error::ENGINE-TEST: failed (exit code $code)"
-            grep -E "error|FAIL|engine tests:|firmware comparison:" engine-test.log | head -15 | while IFS= read -r line; do echo "::error::ENGINE-TEST: $line"; done
+            grep -E "error|FAIL|tests:|comparison:" engine-test.log | head -15 | while IFS= read -r line; do echo "::error::ENGINE-TEST: $line"; done
             exit 1
           fi
-          echo "::notice::ENGINE-TEST: $(grep -h 'engine tests:' engine-test.log | head -n 1)"
-          echo "::notice::FIRMWARE: $(grep -hE '(PASS|FAIL) .*compared|firmware comparison:' engine-test.log | sed 's/^[0-9]*: //' | tr '\n' ' ')"
-          echo "::notice::CPU (96 kHz, both channels): $(grep -h 'on both channels' engine-test.log | sed 's/.*CPU /CPU /;s/ on both channels at 96 kHz//' | grep ':' | tr '\n' ' ')"
+          # each test's lines start with its number, so the summaries are picked by the test's name
+          say() {
+            n=$(ctest --test-dir build-test -N | sed -n "s/^ *Test *#\([0-9]*\): $2\$/\1/p")
+            text=$(grep -E "^$n: .*($3)" engine-test.log | sed 's/^[0-9]*: //' | tr '\n' ' ')
+            if [ -z "$n" ] || [ -z "$text" ]; then echo "::error::$1: no result in the log"; exit 1; fi
+            echo "::notice::$1: $text"
+          }
+          say ENGINE-TEST engine 'engine tests:'
+          say MODULATION-TEST modulation 'modulation tests:'
+          say MAPPER-TEST mapper 'mapper tests:'
+          say FIRMWARE-DRUMS firmware-comparison 'compared|firmware comparison:'
+          say FIRMWARE-MODULATION modulation-comparison 'compared|modulation comparison:'
+          say FROZEN-DRUMS frozen-drums 'compared|frozen drum comparison:'
+          echo "::notice::CPU (96 kHz, both channels): $(grep -h 'on both channels' engine-test.log | sed 's/^[0-9]*: //;s/^PASS //;s/CPU //;s/ on both channels at 96 kHz//;s/ of one core//;s/ is under.*//' | tr '\n' ';')"
 
   plugin-check:
     name: Plugin-layer check (no host)
@@ -187,6 +198,7 @@ jobs:
           cp LICENSE $D/LICENSE.txt
           cp plugin/Fonts/OFL-*.txt $D/
           cp tools/INSTALL.txt $D/INSTALL.txt
+          cp tools/mapper/Peaks-Mapper.js "$D/Unofficial Peaks Mapper (paste into Scripter).txt"
           # Easy installer for Logic (double-click; same file in every plugin). It installs both AUs.
           cp tools/install/Install-Unofficial-Plugin.command $D/
           chmod +x $D/Install-Unofficial-Plugin.command
@@ -218,7 +230,9 @@ jobs:
           cmp -s tools/install/Install-Unofficial-Plugin.command "$D/Install-Unofficial-Plugin.command" && [ -x "$D/Install-Unofficial-Plugin.command" ] \
             || { echo "::error::DOWNLOAD: installer differs or cannot be run"; failed=1; }
           [ -f "$D/INSTALL.txt" ] || { echo "::error::DOWNLOAD: INSTALL.txt missing"; failed=1; }
-          [ $failed -eq 0 ] && echo "::notice::DOWNLOAD: signatures good, installer unchanged and runnable, INSTALL.txt present"
+          cmp -s tools/mapper/Peaks-Mapper.js "$D/Unofficial Peaks Mapper (paste into Scripter).txt" \
+            || { echo "::error::DOWNLOAD: mapper script missing or differs"; failed=1; }
+          [ $failed -eq 0 ] && echo "::notice::DOWNLOAD: signatures good, installer unchanged and runnable, INSTALL.txt and mapper script present"
           exit $failed
 
       - name: Upload

@@ -13,6 +13,40 @@ if(UPK_BUILD_TESTS)
     target_compile_definitions(upk_compare PRIVATE TEST)     # the firmware's own switch for building on a computer
     target_link_libraries(upk_compare PRIVATE upk_engine)
     add_test(NAME firmware-comparison COMMAND upk_compare)
+
+    add_executable(upk_compare_mod
+        ModCompare.cpp
+        firmware/peaks/processors.cc
+        firmware/peaks/resources.cc
+        firmware/peaks/modulations/lfo.cc
+        firmware/peaks/modulations/multistage_envelope.cc
+        firmware/peaks/pulse_processor/pulse_shaper.cc
+        firmware/peaks/pulse_processor/pulse_randomizer.cc
+        firmware/peaks/number_station/number_station.cc
+        firmware/peaks/drums/bass_drum.cc
+        firmware/peaks/drums/snare_drum.cc
+        firmware/peaks/drums/high_hat.cc
+        firmware/peaks/drums/fm_drum.cc
+        firmware/stmlib/utils/random.cc
+    )
+    target_include_directories(upk_compare_mod PRIVATE firmware)
+    target_compile_definitions(upk_compare_mod PRIVATE TEST)
+    target_link_libraries(upk_compare_mod PRIVATE upk_engine)
+    add_test(NAME modulation-comparison COMMAND upk_compare_mod)
+
+    set(frozen frozen/0.1.0)
+    add_executable(upk_frozen_drums
+        FrozenDrums.cpp
+        ${frozen}/src/DrumEngine.cpp
+        ${frozen}/src/fw/bass_drum.cpp
+        ${frozen}/src/fw/snare_drum.cpp
+        ${frozen}/src/fw/high_hat.cpp
+        ${frozen}/src/fw/fm_drum.cpp
+        ${frozen}/src/fw/resources.cpp
+    )
+    target_include_directories(upk_frozen_drums PRIVATE ${frozen}/include)
+    target_link_libraries(upk_frozen_drums PRIVATE upk_engine)
+    add_test(NAME frozen-drums COMMAND upk_frozen_drums)
 endif()
 
 # 2) UpkCheck: the plugin layer of both plugins (controls, saved state, notes, buttons, the panels) without a host.

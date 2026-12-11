@@ -18,13 +18,15 @@ std::vector<UpkTextBox>*& upkTextLog();
 class UpTag : public juce::Component
 {
 public:
-    UpTag (float size, juce::Colour colour);
+    UpTag (float size, juce::Colour colour, float spacing = 0.0f);
+    juce::Font getFont() const;
+    float getSize() const { return size; }
     void setText (const juce::String&);
     const juce::String& getText() const { return text; }
     void paint (juce::Graphics&) override;
 private:
     juce::String text;
-    float size;
+    float size, spacing;
     juce::Colour colour;
 };
 
@@ -34,6 +36,7 @@ class UpScope : public juce::Component
 public:
     void setPoints (const float* values, int count);
     const std::array<float, upk::DrumEngine::kScopePoints>& getPoints() const { return points; }
+    int getCount() const { return count; }
     void paint (juce::Graphics&) override;
 private:
     std::array<float, upk::DrumEngine::kScopePoints> points {};
@@ -81,10 +84,20 @@ private:
 
     void timerCallback() override;
     void refreshChannel (int channel);
+    void refreshModChannel (int channel);
+    void addModChannel (int channel, int y);
     template <typename T> T& add (std::unique_ptr<T>, juce::Rectangle<int> bounds, const juce::String& id = {});
 
     UpkProcessor& proc;
     DrumsProcessor* drums = nullptr;
+    ModProcessor* mod = nullptr;
+    struct ModExtras        // the controls of one Mod channel that appear only for some functions
+    {
+        UpTag *sendsTitle = nullptr, *sends = nullptr;
+        UpMenu *sendAs = nullptr, *outNote = nullptr, *resetNote = nullptr, *snap = nullptr, *scale = nullptr, *key = nullptr;
+        int function = -1;
+    };
+    std::array<ModExtras, 2> extras {};
     UpLookAndFeel lnf;
     Backdrop backdrop;
     juce::ComboBox zoomMenu;

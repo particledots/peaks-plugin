@@ -4,8 +4,8 @@
 //   2. Saved projects of every earlier version (golden/state-*.xml) restore every control.
 //   3. Notes: they play the right channel at the right moment, once per note; releases change nothing.
 //   4. Buttons, bypass, stop: one hit per press; nothing can stick.
-//   5. Unofficial Peaks Mod passes notes through untouched.
-//   6. Everything automated at once: no bad numbers, no overload.
+//   5. Unofficial Peaks Mod: MIDI in, CC and notes out, pass-through, buttons, bypass, Stop, saved projects.
+//   6. Everything automated at once: no bad numbers, no overload, nothing left on.
 //   7. The panels: title inside its ornaments at five sizes (measured in the drawn pixels), every text fits and none
 //      touches another or a control, no controls overlap, the fixed artwork is stored, the live update is light.
 //
@@ -126,7 +126,7 @@ static void testOldProjects (const juce::File& dir, const char* name, std::funct
 {
     if (write)
     {
-        const auto file = dir.getChildFile (juce::String ("state-0.1.0-") + name + ".xml");
+        const auto file = dir.getChildFile (juce::String ("state-") + UPK_VERSION + "-" + name + ".xml");
         if (! file.existsAsFile())
         {
             auto p = make();
@@ -289,21 +289,212 @@ static void testButtonsAndStops()
 
 // ------------------------------------------------------------------------------------------------ 5: Mod
 
+// Logic's transport, as far as the plugin asks about it.
+struct Transport : juce::AudioPlayHead
+{
+    bool playing = false;
+    juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; p.setIsPlaying (playing); return p; }
+};
+
+struct Midi { juce::MidiMessage message; long long at; };
+
+static std::unique_ptr<ModProcessor> makeMod (double rate = 48000.0)
+{
+    auto p = std::make_unique<ModProcessor>();
+    p->setPlayConfigDetails (0, 0, rate, 256);
+    p->prepareToPlay (rate, 256);
+    return p;
+}
+
+// Runs Mod for n samples, with notes at given samples; returns everything that came out.
+static std::vector<Midi> run (ModProcessor& p, int n, const std::vector<Note>& notes = {})
+{
+    std::vector<Midi> out;
+    juce::AudioBuffer<float> buffer (0, 256);
+    size_t next = 0;
+    for (int pos = 0; pos < n; pos += 256)
+    {
+        const int len = juce::jmin (256, n - pos);
+        buffer.setSize (0, len, false, false, true);
+        juce::MidiBuffer midi;
+        for (; next < notes.size() && notes[next].at < pos + len; ++next)
+        {
+            const auto& e = notes[next];
+            midi.addEvent (e.on ? juce::MidiMessage::noteOn (1, e.note, (juce::uint8) e.velocity)
+                                : juce::MidiMessage::noteOff (1, e.note), e.at - pos);
+        }
+        p.processBlock (buffer, midi);
+        for (const auto meta : midi) out.push_back ({ meta.getMessage(), pos + meta.samplePosition });
+    }
+    return out;
+}
+
+static int lastValue (const std::vector<Midi>& m, int coarse, int fine, int otherwise = -1)
+{
+    int high = 0, value = otherwise;
+    for (const auto& e : m)
+    {
+        if (e.message.isControllerOfType (coarse)) high = e.message.getControllerValue();
+        if (e.message.isControllerOfType (fine))   value = high * 128 + e.message.getControllerValue();
+    }
+    return value;
+}
+
+// which notes and pulse switches are still on
+struct Sounding
+{
+    std::array<std::array<int, 128>, 16> notes {};
+    int pulse[2] = { 0, 0 };
+    void feed (const juce::MidiMessage& m)
+    {
+        if (m.isNoteOn())  ++notes[(size_t) m.getChannel() - 1][(size_t) m.getNoteNumber()];
+        if (m.isNoteOff()) notes[(size_t) m.getChannel() - 1][(size_t) m.getNoteNumber()] = 0;
+        if (m.isControllerOfType (85)) pulse[0] = m.getControllerValue();
+        if (m.isControllerOfType (86)) pulse[1] = m.getControllerValue();
+    }
+    void feed (const std::vector<Midi>& v) { for (const auto& e : v) feed (e.message); }
+    int count() const { int n = 0; for (const auto& c : notes) for (int x : c) n += x; return n + (pulse[0] > 0) + (pulse[1] > 0); }
+};
+
 static void testMod()
 {
-    ModProcessor p;
-    p.prepareToPlay (48000.0, 256);
-    CHECK (p.isMidiEffect() && p.getTotalNumOutputChannels() == 0 && p.getTotalNumInputChannels() == 0, "Mod is a MIDI effect without audio");
-    juce::AudioBuffer<float> buffer (0, 256);
-    juce::MidiBuffer midi;
-    midi.addEvent (juce::MidiMessage::noteOn (3, 60, (juce::uint8) 99), 5);
-    midi.addEvent (juce::MidiMessage::noteOff (3, 60), 200);
-    midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, 64), 201);
-    const auto before = midi.data;
-    p.processBlock (buffer, midi);
-    CHECK (midi.data == before, "Mod passes notes and controllers through unchanged");
-    p.processBlockBypassed (buffer, midi);
-    CHECK (midi.data == before, "bypassed, too");
+    {
+        auto p = makeMod();
+        CHECK (p->isMidiEffect() && p->getTotalNumOutputChannels() == 0 && p->getTotalNumInputChannels() == 0, "Mod is a MIDI effect without audio");
+        const auto out = run (*p, 48000);
+        bool only = ! out.empty();
+        int top = 0;
+        for (const auto& e : out)
+            only = only && e.message.isController() && e.message.getChannel() == 7;
+        for (const auto& e : out) if (e.message.isControllerOfType (14)) top = juce::jmax (top, e.message.getControllerValue());
+        CHECK (only && top == 127 && lastValue (out, 15, 47) == 0, "first load: the LFO sweeps CC 14+46 on channel 7, the envelope rests on 15+47");
+    }
+    {   // pass-through: notes (their sound still plays) and controllers
+        auto p = makeMod();
+        juce::AudioBuffer<float> buffer (0, 256);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (3, 60, (juce::uint8) 99), 5);
+        midi.addEvent (juce::MidiMessage::noteOff (3, 60), 200);
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, 64), 201);
+        midi.addEvent (juce::MidiMessage::pitchWheel (1, 9000), 202);
+        p->processBlock (buffer, midi);
+        int found = 0;
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            if (m.isNoteOn()  && meta.samplePosition == 5   && m.getNoteNumber() == 60 && m.getChannel() == 3 && m.getVelocity() == 99) ++found;
+            if (m.isNoteOff() && meta.samplePosition == 200 && m.getNoteNumber() == 60) ++found;
+            if (m.isControllerOfType (1) && meta.samplePosition == 201) ++found;
+            if (m.isPitchWheel() && meta.samplePosition == 202) ++found;
+        }
+        CHECK (found == 4, "notes, controllers and pitch bend pass through at their own moment (%d of 4)", found);
+    }
+    {   // a note plays the envelope
+        auto p = makeMod();
+        run (*p, 4800);
+        const auto held = run (*p, 48000, { { 100, 60, 100, true } });
+        CHECK (std::abs (lastValue (held, 15, 47) - 8192) < 60, "a held note: the envelope settles at Sustain (%d)", lastValue (held, 15, 47));
+        const auto released = run (*p, 96000, { { 0, 60, 0, false } });
+        CHECK (lastValue (released, 15, 47) == 0, "released: back to 0");
+    }
+    {   // the button, and All Notes Off
+        auto p = makeMod();
+        std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditorAndMakeActive());
+        auto* editor = dynamic_cast<UpkEditor*> (e.get());
+        auto& button = editor->getPanel().button (1);
+        button.press();
+        const auto held = run (*p, 48000);
+        editor->getPanel().tickNow();
+        CHECK (lastValue (held, 15, 47) > 7000 && button.isLit(), "holding the button holds the envelope, and the lamp is lit");
+        button.release();
+        CHECK (lastValue (run (*p, 96000), 15, 47) == 0, "letting go releases it");
+        button.press(); run (*p, 4800);
+        p->editorBeingDeleted (e.get());
+        e.reset();
+        CHECK (p->value (id (1, "Button")) < 0.5f && lastValue (run (*p, 96000), 15, 47) == 0, "closing the window while it is held lets go");
+
+        run (*p, 48000, { { 0, 60, 100, true } });
+        juce::AudioBuffer<float> buffer (0, 256);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+        p->processBlock (buffer, midi);
+        CHECK (lastValue (run (*p, 96000), 15, 47) == 0, "All Notes Off releases the envelope");
+    }
+    {   // a project saved with a button down plays nothing on loading
+        auto p = makeMod();
+        set (*p, id (1, "Button"), 1.0f);
+        juce::MemoryBlock block;
+        p->getStateInformation (block);
+        auto q = makeMod();
+        q->setStateInformation (block.getData(), (int) block.getSize());
+        const auto out = run (*q, 24000);
+        CHECK (lastValue (out, 15, 47) == 0, "loading a project saved with a button down plays nothing");
+    }
+    {   // the sequencer sends its own notes in place of the ones that clock it; Stop ends them; Play starts at step 1
+        auto p = makeMod();
+        Transport transport;
+        p->setPlayHead (&transport);
+        set (*p, id (0, "Function"), 5);
+        set (*p, id (0, "SendAs"), 1);
+        set (*p, id (1, "Note"), 100);
+        const float knob[4] = { 50.0f, 60.0f, 70.0f, 80.0f };
+        for (int k = 0; k < 4; ++k) set (*p, knobId (0, k), knob[k]);
+        auto clock = [&] { return run (*p, 9600, { { 10, 36, 100, true }, { 4800, 36, 0, false } }); };
+        auto first = [] (const std::vector<Midi>& m) { for (const auto& e : m) if (e.message.isNoteOn()) return e.message.getNoteNumber(); return -1; };
+        auto expected = [&] (int step) { return upk::ModEngine::sequencerNote (knob[step] * 0.01f, 0, 0, 0); };
+        transport.playing = true;
+        const auto one = clock();
+        bool passed = false;
+        for (const auto& e : one) passed = passed || (e.message.isNoteOnOrOff() && e.message.getNoteNumber() == 36);
+        CHECK (first (one) == expected (0) && ! passed, "sequencer: a note in, step 1's note out (%d), the clocking note is used up", first (one));
+        CHECK (first (clock()) == expected (1) && first (clock()) == expected (2), "then steps 2 and 3");
+        Sounding s;
+        s.feed (run (*p, 4800, { { 10, 36, 100, true } }));
+        transport.playing = false;
+        s.feed (run (*p, 4800));
+        CHECK (s.count() == 0, "Stop ends the sounding note");
+        run (*p, 256, { { 0, 36, 0, false } });
+        transport.playing = true;
+        CHECK (first (clock()) == expected (0), "Play again: step 1");
+        p->setPlayHead (nullptr);
+    }
+    {   // bypass: what is on goes off, notes pass through
+        auto p = makeMod();
+        set (*p, id (0, "Function"), 6);        // pulse shaper, long pulse
+        set (*p, id (0, "SendAs"), 2);
+        set (*p, knobId (0, 0), 0);
+        set (*p, knobId (0, 1), 90);
+        set (*p, knobId (0, 3), 0);
+        Sounding s;
+        s.feed (run (*p, 2400, { { 10, 60, 100, true } }));
+        const int before = s.count();
+        juce::AudioBuffer<float> buffer (0, 256);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 72, (juce::uint8) 100), 3);
+        p->processBlockBypassed (buffer, midi);
+        bool passed = false;
+        for (const auto meta : midi) { s.feed (meta.getMessage()); passed = passed || (meta.getMessage().isNoteOn() && meta.getMessage().getNoteNumber() == 72); }
+        s.notes[0][72] = 0;
+        CHECK (before >= 2 && s.count() == 0 && passed, "bypass ends the pulse and its note (%d were on) and passes your notes", before);
+    }
+    {   // reset (Logic does this between plays)
+        auto p = makeMod();
+        set (*p, id (0, "Function"), 5);
+        set (*p, id (0, "SendAs"), 1);
+        Sounding s;
+        s.feed (run (*p, 4800, { { 10, 36, 100, true } }));
+        const int before = s.count();
+        p->reset();
+        s.feed (run (*p, 4800));
+        CHECK (before == 1 && s.count() == 0, "after a reset no note is left on");
+    }
+    {   // the MIDI channel setting
+        auto p = makeMod();
+        set (*p, "midiChannel", 3);
+        bool only = true;
+        for (const auto& e : run (*p, 9600)) only = only && e.message.getChannel() == 3;
+        CHECK (only, "MIDI channel 3: everything goes out on 3");
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ 6: automation
@@ -335,6 +526,55 @@ static void testAutomation()
         }
         CHECK (finite && worst <= 1.1f, "%.0f Hz: every control automated at once: loudest %.2f", rate, worst);
     }
+    for (double rate : { 44100.0, 96000.0 })
+    {
+        auto p = makeMod (rate);
+        juce::AudioBuffer<float> buffer (0, 64);
+        Sounding s;
+        bool fine = true;
+        int sent = 0;
+        for (int b = 0; b < 6000; ++b)
+        {
+            for (auto* prm : p->getParameters())
+                if (gen() % 40 == 0) prm->setValueNotifyingHost ((float) (gen() % 1001) / 1000.0f);
+            juce::MidiBuffer midi;
+            const int note = 36 + (int) (gen() % 3);
+            if (gen() % 4 == 0) midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), (int) (gen() % 64));
+            if (gen() % 3 == 0) midi.addEvent (juce::MidiMessage::noteOff (1, note), 63);
+            if (gen() % 300 == 0) p->processBlockBypassed (buffer, midi);
+            else                  p->processBlock (buffer, midi);
+            for (const auto meta : midi)
+            {
+                const auto m = meta.getMessage();
+                fine = fine && meta.samplePosition >= 0 && meta.samplePosition < 64;
+                if (m.getNoteNumber() < 36 || m.getNoteNumber() > 38 || ! m.isNoteOnOrOff()) ++sent;
+            }
+        }
+        // end: bypass switches everything off; follow the plugin's own notes and pulses from a clean start
+        auto q = makeMod (rate);
+        set (*q, id (0, "Function"), 7);
+        set (*q, id (1, "Function"), 5);
+        set (*q, id (0, "SendAs"), 2);
+        set (*q, id (1, "SendAs"), 2);
+        set (*q, "midiChannel", 9);
+        for (int b = 0; b < 6000; ++b)
+        {
+            if (gen() % 50 == 0) set (*q, knobId ((int) (gen() % 2), (int) (gen() % 4)), (float) (gen() % 101));
+            if (gen() % 400 == 0) set (*q, id (0, "Function"), (float) (5 + gen() % 3));
+            if (gen() % 400 == 0) set (*q, id (0, "SendAs"), (float) (gen() % 3));
+            if (gen() % 600 == 0) set (*q, "midiChannel", (float) (8 + gen() % 3));
+            juce::MidiBuffer midi;
+            if (gen() % 20 == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 3);
+            if (gen() % 20 == 0) midi.addEvent (juce::MidiMessage::noteOff (1, 36), 40);
+            q->processBlock (buffer, midi);
+            for (const auto meta : midi)
+                if (meta.getMessage().getChannel() != 1) s.feed (meta.getMessage());
+        }
+        juce::MidiBuffer midi;
+        q->processBlockBypassed (buffer, midi);
+        for (const auto meta : midi) s.feed (meta.getMessage());
+        CHECK (fine && sent > 100 && s.count() == 0, "%.0f Hz: Mod with everything changing: %d messages, nothing left on (%d)", rate, sent, s.count());
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ 7: the panels
@@ -351,11 +591,12 @@ static std::vector<UpkTextBox> collectTexts (UpkEditor& editor)
     backdrop.setBufferedToImage (true);
     for (auto* child : panel.getChildren())
         if (auto* tag = dynamic_cast<UpTag*> (child))
-            if (tag->getText().isNotEmpty())
+            if (tag->isVisible() && tag->getText().isNotEmpty())
             {
-                const float h = (float) tag->getHeight() * 0.74f;
-                const float w = UpStyle::widthOf (tag->getText(), UpStyle::font (10.5f));
-                texts.push_back ({ { (float) tag->getX() + ((float) tag->getWidth() - w) * 0.5f, (float) tag->getY() + 1.5f, w, h }, tag->getText() });
+                const float h = tag->getSize() * 0.96f;
+                const float w = UpStyle::widthOf (tag->getText(), tag->getFont());
+                texts.push_back ({ { (float) tag->getX() + ((float) tag->getWidth() - w) * 0.5f, (float) tag->getY() + tag->getSize() * 0.16f, w, h }, tag->getText() });
+                if (w > (float) tag->getWidth()) texts.push_back ({ { -10.0f, 0.0f, 1.0f, 1.0f }, "TOO WIDE: " + tag->getText() });
             }
     return texts;
 }
@@ -375,7 +616,8 @@ static void checkLayout (UpkProcessor& proc, UpkEditor& editor, const char* what
     }
     std::vector<std::pair<juce::String, juce::Rectangle<float>>> controls;
     for (const auto& [name, c] : panel.controls())
-        controls.push_back ({ name, c->getBounds().toFloat() });
+        if (c->isVisible())
+            controls.push_back ({ name, c->getBounds().toFloat() });
     for (auto* child : panel.getChildren())
     {
         if (dynamic_cast<UpScope*> (child) != nullptr) controls.push_back ({ "scope", child->getBounds().toFloat() });
@@ -393,10 +635,15 @@ static void checkLayout (UpkProcessor& proc, UpkEditor& editor, const char* what
     // the two lamps' labels stay inside the section's frame
     for (const auto& t : texts)
         if (t.box.getCentreY() > 484.0f && t.box.getCentreY() < 528.0f && t.box.getRight() > 448.0f) { ++bad; std::printf ("  past the frame: %s\n", t.text.toRawUTF8()); }
+    // every menu shows its choice
+    for (auto* child : panel.getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*> (child))
+            if (box->isVisible() && (box->getText().isEmpty() || box->getSelectedId() == 0))
+            { ++bad; std::printf ("  menu shows nothing: %s\n", box->getName().toRawUTF8()); }
     // every entry of every menu fits the closed menu
     for (auto* child : panel.getChildren())
         if (auto* box = dynamic_cast<juce::ComboBox*> (child))
-            for (int i = 0; i < box->getNumItems(); ++i)
+            for (int i = 0; box->isVisible() && i < box->getNumItems(); ++i)
                 if (UpStyle::widthOf (box->getItemText (i), UpStyle::menuFont()) > UpLookAndFeel::menuTextRoom (*box))
                 { ++bad; std::printf ("  menu entry too wide: %s\n", box->getItemText (i).toRawUTF8()); }
     juce::ignoreUnused (proc);
@@ -510,6 +757,29 @@ static void testScopeRefresh()
     p->editorBeingDeleted (e.get());
 }
 
+// A new function starts a new output picture, however long the old one had run.
+static void testModScope()
+{
+    auto p = makeMod();
+    std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditorAndMakeActive());
+    auto& panel = dynamic_cast<UpkEditor*> (e.get())->getPanel();
+    set (*p, id (1, "Function"), 4);
+    set (*p, knobId (1, 2), 100);                       // the ball thrown from the top
+    run (*p, 96000, { { 0, 60, 100, true } });
+    panel.tickNow();
+    const auto ball = panel.scope (1).getPoints();
+    const int ballCount = panel.scope (1).getCount();
+    set (*p, id (1, "Function"), 1);
+    run (*p, 96000);                                    // as long as before, and nothing plays the envelope
+    panel.tickNow();
+    float highest = -1.0f;
+    for (int i = 0; i < panel.scope (1).getCount(); ++i) highest = juce::jmax (highest, panel.scope (1).getPoints()[(size_t) i]);
+    float played = -1.0f;
+    for (int i = 0; i < ballCount; ++i) played = juce::jmax (played, ball[(size_t) i]);
+    CHECK (ballCount > 20 && played > -0.9f && highest <= -0.99f, "Mod: a new function starts a new picture (before %.2f, after %.2f)", played, highest);
+    p->editorBeingDeleted (e.get());
+}
+
 static void testPanels()
 {
     auto drums = makeDrums();
@@ -517,6 +787,7 @@ static void testPanels()
     testLines (*drums, "Drums");
     testLines (mod, "Mod");
     testScopeRefresh();
+    testModScope();
     testTitle (*drums, "Drums");
     testTitle (mod, "Mod");
     {
@@ -546,16 +817,53 @@ static void testPanels()
     {
         std::unique_ptr<juce::AudioProcessorEditor> e (mod.createEditorAndMakeActive());
         auto* editor = dynamic_cast<UpkEditor*> (e.get());
-        int lit = 0;
-        for (const auto& [name, c] : editor->getPanel().controls())
-            if (UpStyle::dimOf (*c) > 0.99f) ++lit;
-        CHECK (lit == 0, "Mod: every control is dimmed until milestone 2 (%d lit)", lit);
+        auto& panel = editor->getPanel();
+        auto shown = [&] (const juce::String& paramId) { return panel.findControl (paramId)->isVisible(); };
         for (int f = 0; f < 8; ++f)
+            for (int sendAs = 0; sendAs < 3; ++sendAs)
+                for (float v : { 0.0f, 50.0f, 100.0f })
+                {
+                    set (mod, id (0, "Function"), (float) f);
+                    set (mod, id (1, "Function"), (float) ((f + 4) % 8));
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        set (mod, id (c, "SendAs"), (float) sendAs);
+                        for (int k = 0; k < 4; ++k) set (mod, knobId (c, k), v);
+                    }
+                    checkLayout (mod, *editor, ("Mod, function " + juce::String (f) + ", send " + juce::String (sendAs) + ", knobs " + juce::String (v)).toRawUTF8());
+                }
+        // the longest texts: sharps, long names
+        set (mod, id (0, "Function"), 5); set (mod, id (1, "Function"), 5);
+        for (int c = 0; c < 2; ++c)
         {
-            set (mod, id (0, "Function"), (float) f);
-            set (mod, id (1, "Function"), (float) ((f + 4) % 8));
-            checkLayout (mod, *editor, ("Mod, function " + juce::String (f)).toRawUTF8());
+            set (mod, id (c, "SendAs"), 2); set (mod, id (c, "Scale"), 13); set (mod, id (c, "Key"), 10); set (mod, id (c, "Snap"), 1);
+            set (mod, id (c, "ResetNote"), 123); set (mod, id (c, "Note"), 123);
         }
+        checkLayout (mod, *editor, "Mod, sequencer with the longest names");
+        auto menuText = [&] (const juce::String& paramId) { return dynamic_cast<juce::ComboBox*> (panel.findControl (paramId))->getText(); };
+        CHECK (menuText (id (0, "SendAs")) == "Send both" && menuText (id (0, "Snap")) == "Semitones" && menuText (id (0, "Key")) == "Key A#"
+               && menuText (id (0, "ResetNote")).startsWith ("Reset: "), "menus: %s, %s, %s, %s", menuText (id (0, "SendAs")).toRawUTF8(),
+               menuText (id (0, "Snap")).toRawUTF8(), menuText (id (0, "Key")).toRawUTF8(), menuText (id (0, "ResetNote")).toRawUTF8());
+        panel.tickNow();
+        CHECK (shown (id (0, "SendAs")) && shown (id (0, "ResetNote")) && shown (id (0, "Scale")) && ! shown (id (0, "OutNote")),
+               "sequencer: Send as, Reset note and the scale controls appear");
+        set (mod, id (0, "SendAs"), 0); panel.tickNow();
+        CHECK (shown (id (0, "SendAs")) && ! shown (id (0, "Scale")) && ! shown (id (0, "Key")), "sequencer sending CC only: no scale controls");
+        set (mod, id (0, "Function"), 6); set (mod, id (0, "SendAs"), 1); panel.tickNow();
+        CHECK (shown (id (0, "SendAs")) && shown (id (0, "OutNote")) && ! shown (id (0, "ResetNote")) && ! shown (id (0, "Scale")),
+               "pulse shaper sending notes: the output note appears");
+        set (mod, id (0, "Function"), 2); panel.tickNow();
+        CHECK (! shown (id (0, "SendAs")) && ! shown (id (0, "OutNote")) && ! shown (id (0, "ResetNote")) && ! shown (id (0, "Scale")),
+               "LFO: none of them");
+        set (mod, id (0, "Function"), 1); panel.tickNow();
+        CHECK (panel.knobName (0, 0) == "Attack" && UpStyle::dimOf (*panel.findControl (knobId (0, 2))) < 0.99f
+               && panel.knobValue (0, 2).isEmpty() && UpStyle::dimOf (*panel.findControl (knobId (0, 0))) > 0.99f,
+               "AD: two knobs, the other two dimmed");
+        set (mod, id (0, "Function"), 2);
+        set (mod, knobId (0, 0), 55); set (mod, knobId (0, 1), 10); set (mod, knobId (0, 2), 50); set (mod, knobId (0, 3), 50);
+        panel.tickNow();
+        CHECK (panel.knobValue (0, 1) == "Sine" && panel.knobValue (0, 2) == "0" && panel.knobValue (0, 0).endsWith (" Hz"),
+               "LFO values: %s, %s, %s", panel.knobValue (0, 0).toRawUTF8(), panel.knobValue (0, 1).toRawUTF8(), panel.knobValue (0, 2).toRawUTF8());
         mod.editorBeingDeleted (e.get());
     }
     testDrawingCost (*drums, "Drums");
@@ -588,8 +896,35 @@ static void writeSnapshots (const juce::File& dir)
         shoot ("panel-3-drums-75.png", *d, 0);
         shoot ("panel-4-drums-200.png", *d, 5);
     }
-    ModProcessor m;
-    shoot ("panel-5-mod.png", m, 1);
+    {
+        auto m = makeMod();
+        auto after = [&] (std::initializer_list<Note> notes, int samples)
+        {
+            return [&m, notes = std::vector<Note> (notes), samples]
+            {
+                run (*m, samples, notes);
+            };
+        };
+        shoot ("panel-5-mod-first-load.png", *m, 1, after ({ { 24000, 60, 100, true }, { 96000, 60, 0, false } }, 150000));
+        set (*m, id (0, "Function"), 5);
+        set (*m, id (0, "SendAs"), 2);
+        set (*m, id (0, "Scale"), 13);
+        set (*m, id (1, "Function"), 6);
+        set (*m, id (1, "SendAs"), 1);
+        const float seq[4] = { 50.0f, 62.0f, 70.0f, 88.0f };
+        for (int k = 0; k < 4; ++k) set (*m, knobId (0, k), seq[k]);
+        shoot ("panel-6-mod-sequencer-shaper.png", *m, 1, after ({ { 100, 60, 100, true }, { 9000, 60, 0, false }, { 30000, 62, 100, true },
+                                                                    { 40000, 62, 0, false }, { 60000, 64, 100, true } }, 100000));
+        set (*m, id (0, "Function"), 4);
+        set (*m, id (1, "Function"), 7);
+        set (*m, id (1, "SendAs"), 2);
+        shoot ("panel-7-mod-ball-randomizer.png", *m, 1, after ({ { 100, 60, 100, true }, { 4000, 60, 0, false } }, 90000));
+        set (*m, id (0, "Function"), 1);
+        set (*m, id (1, "Function"), 3);
+        shoot ("panel-8-mod-ad-tap.png", *m, 1, after ({ { 100, 60, 100, true }, { 4000, 60, 0, false }, { 30000, 60, 100, true } }, 90000));
+        shoot ("panel-9-mod-75.png", *m, 0);
+        shoot ("panel-10-mod-200.png", *m, 5);
+    }
 }
 
 int main (int argc, char** argv)

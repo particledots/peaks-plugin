@@ -2,14 +2,14 @@ UNOFFICIAL PEAKS - installing
 
 This folder holds two plugins for Logic:
   Unofficial Peaks.component       the drum voices (an instrument)
-  Unofficial Peaks Mod.component   the modulation functions (a MIDI effect; they arrive in milestone 2)
+  Unofficial Peaks Mod.component   the modulation functions (a MIDI effect)
 
 EASY INSTALL (Logic, Audio Unit)
   1. Unzip.
   2. Double-click Install-Unofficial-Plugin.command in this folder. It asks for your Mac password once and installs both.
      If the Mac refuses to open it: right-click it and choose Open. On macOS 15 or later, if there is no Open button,
      go to System Settings > Privacy & Security, scroll down and choose "Open Anyway".
-  3. Open Logic.
+  3. Open Logic (quit it first if it was open).
 
 WHERE THEY ARE IN LOGIC
   Unofficial Peaks:      on a Software Instrument track, the Instrument slot > AU Instruments > particledots >
@@ -21,9 +21,18 @@ WHERE THEY ARE IN LOGIC
 PLAYING THE DRUMS
   C1 plays channel 1, D1 plays channel 2 (both can be changed on the panel). One note is one hit.
 
+THE MODULATION PLUGIN NEEDS THE MAPPER (once per Mac)
+  1. On a Software Instrument track put Unofficial Peaks Mod in a MIDI FX slot, then add Scripter in a MIDI FX slot
+     below it.
+  2. Open "Unofficial Peaks Mapper (paste into Scripter).txt" from this folder, select all and copy.
+  3. In Scripter click "Open Script in Editor", delete everything, paste, click "Run Script", close the editor.
+  4. In Scripter's preset menu choose "Save As..." and call it Unofficial Peaks Mapper.
+  Then, on each track: set a lane's Source to Channel 1 or Channel 2, open its Target menu, choose
+  "Learn plug-in parameter" and move the knob you want modulated.
+
 TWO COPIES, OR TWO PARTICLEDOTS PLUGINS, ON ONE TRACK
-  The modulation plugin sends on MIDI channel 7 (from milestone 2). If you put two on one track, set them to
-  different MIDI channels.
+  The modulation plugin sends on MIDI channel 7. If you put two on one track, set them to different MIDI
+  channels (the same number in the plugin and in its mapper).
 
 BY HAND INSTEAD (also for the VST3, which Logic does not use)
   In Terminal:  xattr -dr com.apple.quarantine ~/Downloads/Unofficial-Peaks-macOS
