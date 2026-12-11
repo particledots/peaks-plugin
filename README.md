@@ -8,17 +8,20 @@ Two plugins from one engine, because a Logic plugin can make sound or send MIDI,
 | Plugin | Type in Logic | Functions | State |
 |---|---|---|---|
 | Unofficial Peaks | Instrument | Bass drum, snare drum, hi-hat, FM drum | milestone 1 of 2 done (0.1.0), tested in Logic 2026-12-10 |
-| Unofficial Peaks Mod | MIDI effect | Envelope (ADSR and AD), LFO, tap LFO, bouncing ball, mini sequencer, pulse shaper, pulse randomizer | milestone 2 of 2 (0.2.0): built, **not yet tested in Logic** |
+| Unofficial Peaks Mod | MIDI effect | Envelope (ADSR and AD), LFO, tap LFO, bouncing ball, mini sequencer, pulse shaper, pulse randomizer | milestone 2 of 2 done (0.2.0), tested in Logic 2026-12-10 |
 
 Both are under Audio Units > particledots.
 
-Status: **milestone 1 of 2 is done** (version 0.1.0, tested in Logic on 2026-12-10). **Milestone 2** (version 0.2.0) is
-built and waiting for its test in Logic.
+Status: **finished.** Both milestones are done and tested in Logic (version 0.2.0, 2026-12-10).
 
 Milestone 1 test result (Bryn, M4 Mac mini with macOS Tahoe and Logic 11.2.2, and Intel Mac with macOS 12.7.8 and
 Logic 10.7.8): everything worked exactly as described in the eight test steps: installing; the window; the trigger
 buttons; C1 and D1; the FM drum and hi-hat; Split output; saving and reopening with the zoom; and the dimmed Mod window
 passing notes through to the drums.
+
+Milestone 2 test result (Bryn, Intel Mac with macOS 12.7.8 and Logic 10.7.8): all eight test steps work: installing;
+the window; setting up the mapper; the LFO and the envelope moving Retro Synth's cutoff; the mini sequencer sending
+notes; the pulse shaper playing the drums (with **Send notes** chosen); and saving and reopening.
 
 ## The modulation plugin
 

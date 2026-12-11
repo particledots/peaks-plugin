@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 – milestone 2 (built, not yet tested in Logic)
+## 0.2.0 – milestone 2 (built and tested in Logic 2026-12-10)
 
 * Unofficial Peaks Mod: envelope (ADSR and AD), LFO, tap LFO, bouncing ball, mini sequencer, pulse shaper and pulse
   randomizer, from the firmware's code, sent as 14-bit MIDI CC and, for the sequencer and pulses, as notes.
@@ -8,6 +8,7 @@
 * The window is live: real values under the knobs, the output pictures and lamps, and the extra menus of the sequencer
   and pulse functions.
 * The drum instrument is unchanged (checked sample by sample against 0.1.0). No controls added or changed.
+* Test result (Bryn, Intel Mac): all eight test steps work.
 
 ## 0.1.0 – milestone 1 (built and tested in Logic 2026-12-10)
 
