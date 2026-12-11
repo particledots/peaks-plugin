@@ -196,6 +196,31 @@ jobs:
           # Package contents are also written as annotations (readable through the API).
           echo "::notice::ZIP: $(unzip -Z1 $D.zip | awk -F/ 'NF==2 && $2!="" || NF==3 && $3=="" {print $2}' | sort -u | tr '\n' ';')"
 
+      # Opens the finished zip as a Mac would and checks what is inside it.
+      - name: Check the download (opens on macOS 11 and newer, signatures intact, installer unchanged)
+        run: |
+          set +e
+          rm -rf unpacked && mkdir unpacked && ditto -x -k Unofficial-Peaks-macOS.zip unpacked
+          D=unpacked/Unofficial-Peaks-macOS
+          failed=0
+          for p in "$D/Unofficial Peaks.component" "$D/Unofficial Peaks Mod.component" "$D/Unofficial Peaks.vst3"; do
+            name=$(basename "$p")
+            codesign --verify --deep --strict "$p" || { echo "::error::DOWNLOAD $name: signature broken"; failed=1; }
+            bin=$(find "$p/Contents/MacOS" -type f | head -n 1)
+            for arch in x86_64 arm64; do
+              min=$(vtool -arch $arch -show-build "$bin" | awk '$1=="minos"||$1=="version"{print $2; exit}')
+              case "$min" in
+                10.*|11.0) echo "::notice::DOWNLOAD $name ($arch): needs macOS $min or newer" ;;
+                *) echo "::error::DOWNLOAD $name ($arch): needs macOS '$min', must be 11.0 or older"; failed=1 ;;
+              esac
+            done
+          done
+          cmp -s tools/install/Install-Unofficial-Plugin.command "$D/Install-Unofficial-Plugin.command" && [ -x "$D/Install-Unofficial-Plugin.command" ] \
+            || { echo "::error::DOWNLOAD: installer differs or cannot be run"; failed=1; }
+          [ -f "$D/INSTALL.txt" ] || { echo "::error::DOWNLOAD: INSTALL.txt missing"; failed=1; }
+          [ $failed -eq 0 ] && echo "::notice::DOWNLOAD: signatures good, installer unchanged and runnable, INSTALL.txt present"
+          exit $failed
+
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
