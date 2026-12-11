@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<UnofficialPeaksMod zoom="3" pluginVersion="0.1.0">
+  <PARAM id="ch1Button" value="0.0"/>
+  <PARAM id="ch1Function" value="5.0"/>
+  <PARAM id="ch1Key" value="2.0"/>
+  <PARAM id="ch1Knob1" value="52.05205154418945"/>
+  <PARAM id="ch1Knob2" value="2.702702760696411"/>
+  <PARAM id="ch1Knob3" value="43.34334564208984"/>
+  <PARAM id="ch1Knob4" value="24.7247257232666"/>
+  <PARAM id="ch1Note" value="64.0"/>
+  <PARAM id="ch1OutNote" value="108.0"/>
+  <PARAM id="ch1ResetNote" value="3.0"/>
+  <PARAM id="ch1Scale" value="21.0"/>
+  <PARAM id="ch1SendAs" value="1.0"/>
+  <PARAM id="ch1Snap" value="1.0"/>
+  <PARAM id="ch2Button" value="0.0"/>
+  <PARAM id="ch2Function" value="1.0"/>
+  <PARAM id="ch2Key" value="2.0"/>
+  <PARAM id="ch2Knob1" value="10.41040992736816"/>
+  <PARAM id="ch2Knob2" value="88.58859252929688"/>
+  <PARAM id="ch2Knob3" value="76.87687683105469"/>
+  <PARAM id="ch2Knob4" value="60.56056213378906"/>
+  <PARAM id="ch2Note" value="9.0"/>
+  <PARAM id="ch2OutNote" value="21.0"/>
+  <PARAM id="ch2ResetNote" value="74.0"/>
+  <PARAM id="ch2Scale" value="7.0"/>
+  <PARAM id="ch2SendAs" value="1.0"/>
+  <PARAM id="ch2Snap" value="2.0"/>
+  <PARAM id="midiChannel" value="8.0"/>
+</UnofficialPeaksMod>

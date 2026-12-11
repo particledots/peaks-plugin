@@ -1,0 +1,221 @@
+name: Build Unofficial Peaks
+
+# Runs automatically every time code is pushed, and can also be started by hand
+# from the Actions tab ("Run workflow").
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine-test:
+    name: Engine test and firmware comparison
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the engine test and the comparison with the firmware
+        run: |
+          set +e
+          ( cmake -S . -B build-test -DUPK_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-test -j 4 \
+            && ctest --test-dir build-test --output-on-failure -V ) > engine-test.log 2>&1
+          code=$?
+          tail -n 80 engine-test.log
+          # Result is also written as annotations (shown on the run page and readable through the API).
+          if [ $code -ne 0 ]; then
+            echo "::error::ENGINE-TEST: failed (exit code $code)"
+            grep -E "error|FAIL|engine tests:|firmware comparison:" engine-test.log | head -15 | while IFS= read -r line; do echo "::error::ENGINE-TEST: $line"; done
+            exit 1
+          fi
+          echo "::notice::ENGINE-TEST: $(grep -h 'engine tests:' engine-test.log | head -n 1)"
+          echo "::notice::FIRMWARE: $(grep -hE '(PASS|FAIL) .*compared|firmware comparison:' engine-test.log | sed 's/^[0-9]*: //' | tr '\n' ' ')"
+          echo "::notice::CPU (96 kHz, both channels): $(grep -h 'on both channels' engine-test.log | sed 's/.*CPU /CPU /;s/ on both channels at 96 kHz//' | grep ':' | tr '\n' ' ')"
+
+  plugin-check:
+    name: Plugin-layer check (no host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run UpkCheck
+        run: |
+          set +e
+          ( sudo apt-get update \
+            && sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev \
+                 libfreetype-dev libfontconfig1-dev libgl1-mesa-dev \
+            && cmake -S . -B build-check -DUPK_BUILD_PLUGIN=OFF -DUPK_BUILD_TESTS=OFF -DUPK_BUILD_CHECK=ON -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-check --target UpkCheck -j 4 \
+            && BIN=$(find build-check -type f -name UpkCheck -perm -u+x | head -n 1) \
+            && echo "running $BIN" && "$BIN" ) > plugin-check.log 2>&1
+          code=$?
+          tail -n 40 plugin-check.log
+          BIN=$(find build-check -type f -name UpkCheck -perm -u+x | head -n 1)
+          if [ -n "$BIN" ]; then "$BIN" --snapshot panel-pictures > /dev/null 2>&1 || echo "::warning::PLUGIN-CHECK: could not draw the panel pictures"; fi
+          if [ $code -ne 0 ]; then
+            echo "::error::PLUGIN-CHECK: failed (exit code $code)"
+            grep -E "error|FAIL|plugin checks:|  " plugin-check.log | grep -E "error|FAIL|plugin checks:|touch|overlap|too wide|leaves|no gold" | head -15 | while IFS= read -r line; do echo "::error::PLUGIN-CHECK: $line"; done
+            exit 1
+          fi
+          echo "::notice::PLUGIN-CHECK: $(grep -h 'plugin checks:' plugin-check.log | head -n 1)"
+
+      - name: Upload the panel pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unofficial-Peaks-panel-pictures
+          path: panel-pictures/*.png
+          if-no-files-found: warn
+
+  build-macos:
+    name: Build AU + VST3 (macOS)
+    runs-on: macos-26     # Apple silicon runner; macos-14 is retired by GitHub on 2 Nov 2026
+    permissions:
+      contents: write     # only to put the finished package into a private draft release (last step)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: |
+          set +e
+          cmake -S . -B build -DUPK_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release > configure.log 2>&1; code=$?
+          tail -n 20 configure.log
+          if [ $code -ne 0 ]; then
+            echo "::error::CONFIGURE: failed (exit code $code)"
+            grep -iE "error" configure.log | head -10 | while IFS= read -r line; do echo "::error::CONFIGURE: $line"; done
+            exit 1
+          fi
+
+      - name: Build the two AUs and the VST3
+        run: |
+          set +e
+          cmake --build build --config Release --target UnofficialPeaks_AU UnofficialPeaks_VST3 UnofficialPeaksMod_AU -j 4 > build.log 2>&1; code=$?
+          tail -n 30 build.log
+          if [ $code -ne 0 ]; then
+            echo "::error::BUILD: failed (exit code $code)"
+            grep -E "error:|Error " build.log | head -15 | while IFS= read -r line; do echo "::error::BUILD: $line"; done
+            exit 1
+          fi
+          echo "::notice::BUILD: both AUs and the VST3 compiled"
+
+      - name: Collect the built plugins
+        run: |
+          mkdir -p out
+          for name in "Unofficial Peaks.component" "Unofficial Peaks Mod.component" "Unofficial Peaks.vst3"; do
+            found=$(find build -type d -name "$name" | head -n 1)
+            echo "$name: $found"
+            test -n "$found" || { echo "::error::BUILD: $name not found"; exit 1; }
+            cp -R "$found" out/
+          done
+
+      - name: Check every build is universal (Apple Silicon + Intel)
+        run: |
+          for bin in "out/Unofficial Peaks.component/Contents/MacOS/Unofficial Peaks" \
+                     "out/Unofficial Peaks Mod.component/Contents/MacOS/Unofficial Peaks Mod" \
+                     "out/Unofficial Peaks.vst3/Contents/MacOS/Unofficial Peaks"; do
+            archs=$(lipo -archs "$bin")
+            echo "$bin: $archs"
+            case "$archs" in *x86_64*) ;; *) echo "::error::ARCHS: no Intel code in $bin"; exit 1 ;; esac
+            case "$archs" in *arm64*) ;; *) echo "::error::ARCHS: no Apple Silicon code in $bin"; exit 1 ;; esac
+          done
+          echo "::notice::ARCHS: all three are x86_64 + arm64"
+
+      - name: Sign (ad-hoc, so Apple Silicon Macs will load them)
+        run: |
+          for p in out/*.component out/*.vst3; do
+            codesign --force --deep --sign - "$p"
+            codesign --verify --deep --strict --verbose=2 "$p"
+          done
+
+      # A hard gate: if Apple's validator does not pass for both plugins, the build is red.
+      - name: Apple's AU validator (auval)
+        run: |
+          set +e
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R out/*.component "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null
+          sleep 5
+          failed=0
+          for ids in "aumu PkDr" "aumi PkMd"; do
+            set -- $ids
+            auval -v $1 $2 Pdot > "auval-$2.log" 2>&1; code=$?
+            tail -n 15 "auval-$2.log"
+            if grep -q "AU VALIDATION SUCCEEDED" "auval-$2.log"; then
+              echo "::notice::AUVAL $1 $2 Pdot: AU VALIDATION SUCCEEDED"
+            else
+              echo "::error::AUVAL $1 $2 Pdot: did not succeed (exit code $code)"
+              grep -iE "fail|error|cannot|not found" "auval-$2.log" | head -8 | while IFS= read -r line; do echo "::error::AUVAL: $line"; done
+              failed=1
+            fi
+          done
+          exit $failed
+
+      # pluginval (Tracktion's open-source plugin validator) checks all three the way hosts use them.
+      - name: pluginval (both AUs and the VST3)
+        timeout-minutes: 20
+        run: |
+          set +e
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q -o pluginval.zip -d pluginval-bin
+          PV="$(find pluginval-bin -type f -name pluginval -perm -u+x | head -n 1)"
+          test -n "$PV" || { echo "::error::PLUGINVAL: could not download pluginval"; exit 1; }
+          "$PV" --version 2>&1 | head -n 1 | while IFS= read -r line; do echo "::notice::PLUGINVAL version: $line"; done
+          failed=0
+          check() {
+            "$PV" --strictness-level 5 "$2" > "pluginval-$1.log" 2>&1; code=$?
+            tail -n 15 "pluginval-$1.log"
+            if [ $code -eq 0 ]; then
+              echo "::notice::PLUGINVAL $1: passed at strictness level 5"
+            else
+              echo "::error::PLUGINVAL $1: failed (exit code $code)"
+              grep -iE "fail|error|crash|assert" "pluginval-$1.log" | head -12 | while IFS= read -r line; do echo "::error::PLUGINVAL $1: $line"; done
+              failed=1
+            fi
+          }
+          check drums-AU  "$HOME/Library/Audio/Plug-Ins/Components/Unofficial Peaks.component"
+          check mod-AU    "$HOME/Library/Audio/Plug-Ins/Components/Unofficial Peaks Mod.component"
+          check drums-VST3 "$PWD/out/Unofficial Peaks.vst3"
+          exit $failed
+
+      - name: Package
+        run: |
+          D=Unofficial-Peaks-macOS
+          mkdir -p $D
+          cp -R out/*.component out/*.vst3 $D/
+          cp auval-*.log pluginval-*.log $D/
+          cp LICENSE $D/LICENSE.txt
+          cp plugin/Fonts/OFL-*.txt $D/
+          cp tools/INSTALL.txt $D/INSTALL.txt
+          # Easy installer for Logic (double-click; same file in every plugin). It installs both AUs.
+          cp tools/install/Install-Unofficial-Plugin.command $D/
+          chmod +x $D/Install-Unofficial-Plugin.command
+          [ -x $D/Install-Unofficial-Plugin.command ] || { echo "::error::PACKAGE missing Install-Unofficial-Plugin.command"; exit 1; }
+          ditto -c -k --keepParent $D $D.zip
+          ls -l $D $D.zip
+          # Package contents are also written as annotations (readable through the API).
+          echo "::notice::ZIP: $(unzip -Z1 $D.zip | awk -F/ 'NF==2 && $2!="" || NF==3 && $3=="" {print $2}' | sort -u | tr '\n' ';')"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unofficial-Peaks-macOS
+          path: Unofficial-Peaks-macOS.zip
+          if-no-files-found: error
+
+      # A second way to get the package, besides the Actions page: a private DRAFT release (only people with
+      # access to the repo can see it) holding the same zip. Older drafts of this kind are removed first.
+      # A failure here never fails the build.
+      - name: Private draft release with the package
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.draft and (.name | startswith("Unofficial Peaks test build"))) | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create "test-build-${GITHUB_RUN_NUMBER}" Unofficial-Peaks-macOS.zip --draft --target "$GITHUB_SHA" \
+            --title "Unofficial Peaks test build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "Same package as the Unofficial-Peaks-macOS artifact of this run. Draft: not public."
+          echo "::notice::DRAFT-RELEASE: created test-build-${GITHUB_RUN_NUMBER}"

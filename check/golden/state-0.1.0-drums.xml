@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<UnofficialPeaks zoom="3" pluginVersion="0.1.0">
+  <PARAM id="ch1Button" value="0.0"/>
+  <PARAM id="ch1Function" value="2.0"/>
+  <PARAM id="ch1Knob1" value="52.05205154418945"/>
+  <PARAM id="ch1Knob2" value="2.702702760696411"/>
+  <PARAM id="ch1Knob3" value="43.34334564208984"/>
+  <PARAM id="ch1Knob4" value="24.7247257232666"/>
+  <PARAM id="ch1Level" value="73.77377319335938"/>
+  <PARAM id="ch1Note" value="64.0"/>
+  <PARAM id="ch1Velocity" value="2.002002000808716"/>
+  <PARAM id="ch2Button" value="0.0"/>
+  <PARAM id="ch2Function" value="3.0"/>
+  <PARAM id="ch2Knob1" value="52.25225067138672"/>
+  <PARAM id="ch2Knob2" value="76.07608032226562"/>
+  <PARAM id="ch2Knob3" value="16.51651763916016"/>
+  <PARAM id="ch2Knob4" value="20.42041969299316"/>
+  <PARAM id="ch2Level" value="76.87687683105469"/>
+  <PARAM id="ch2Note" value="13.0"/>
+  <PARAM id="ch2Velocity" value="88.58859252929688"/>
+  <PARAM id="outputMode" value="0.0"/>
+</UnofficialPeaks>

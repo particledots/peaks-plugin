@@ -1,0 +1,31 @@
+UNOFFICIAL PEAKS - installing
+
+This folder holds two plugins for Logic:
+  Unofficial Peaks.component       the drum voices (an instrument)
+  Unofficial Peaks Mod.component   the modulation functions (a MIDI effect; they arrive in milestone 2)
+
+EASY INSTALL (Logic, Audio Unit)
+  1. Unzip.
+  2. Double-click Install-Unofficial-Plugin.command in this folder. It asks for your Mac password once and installs both.
+     If the Mac refuses to open it: right-click it and choose Open. On macOS 15 or later, if there is no Open button,
+     go to System Settings > Privacy & Security, scroll down and choose "Open Anyway".
+  3. Open Logic.
+
+WHERE THEY ARE IN LOGIC
+  Unofficial Peaks:      on a Software Instrument track, the Instrument slot > AU Instruments > particledots >
+                         Unofficial Peaks (stereo).
+  Unofficial Peaks Mod:  on a Software Instrument track, a MIDI FX slot > Audio Units > particledots >
+                         Unofficial Peaks Mod.
+  If they are missing: Logic > Settings > Plug-in Manager, select them, Reset & Rescan Selection.
+
+PLAYING THE DRUMS
+  C1 plays channel 1, D1 plays channel 2 (both can be changed on the panel). One note is one hit.
+
+TWO COPIES, OR TWO PARTICLEDOTS PLUGINS, ON ONE TRACK
+  The modulation plugin sends on MIDI channel 7 (from milestone 2). If you put two on one track, set them to
+  different MIDI channels.
+
+BY HAND INSTEAD (also for the VST3, which Logic does not use)
+  In Terminal:  xattr -dr com.apple.quarantine ~/Downloads/Unofficial-Peaks-macOS
+  Copy the .component files to  ~/Library/Audio/Plug-Ins/Components/
+  Copy the .vst3 to             ~/Library/Audio/Plug-Ins/VST3/
