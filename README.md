@@ -7,10 +7,19 @@ Two plugins from one engine, because a Logic plugin can make sound or send MIDI,
 
 | Plugin | Type in Logic | Functions | State |
 |---|---|---|---|
-| Unofficial Peaks | Instrument | Bass drum, snare drum, hi-hat, FM drum | milestone 1 (0.1.0) |
+| Unofficial Peaks | Instrument | Bass drum, snare drum, hi-hat, FM drum | milestone 1 of 2 done (0.1.0), tested in Logic 2026-12-10 |
 | Unofficial Peaks Mod | MIDI effect | Envelope (ADSR and AD), LFO, tap LFO, bouncing ball, mini sequencer, pulse shaper, pulse randomizer | milestone 2; in 0.1.0 the window is there but dimmed and notes pass through |
 
 Both are under Audio Units > particledots.
+
+Status: **milestone 1 of 2 is done** (version 0.1.0, tested in Logic on 2026-12-10).
+
+Milestone 1 test result (Bryn, M4 Mac mini with macOS Tahoe and Logic 11.2.2, and Intel Mac with macOS 12.7.8 and
+Logic 10.7.8): everything worked exactly as described in the eight test steps: installing; the window; the trigger
+buttons; C1 and D1; the FM drum and hi-hat; Split output; saving and reopening with the zoom; and the dimmed Mod window
+passing notes through to the drums.
+
+The approved picture of the finished modulation window is [docs/milestone-2-panel.png](docs/milestone-2-panel.png).
 
 ## Playing the drums
 
