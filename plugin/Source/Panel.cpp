@@ -181,7 +181,7 @@ void UpkPanel::paintArt (juce::Graphics& g, bool drums)
         const float y = kChannelY[c];
         frame (g, 16.0f, y, 624.0f, 190.0f, "CHANNEL " + juce::String (c + 1));
         put (g, "TRIGGER", 60.0f, y + 68.0f, muted().withMultipliedAlpha (a), 9.5f, J::centred, 1.5f);
-        put (g, "hold to play", 60.0f, y + 131.0f, muted().withMultipliedAlpha (a), 9.0f);
+        put (g, drums ? "click to play" : "hold to play", 60.0f, y + 131.0f, muted().withMultipliedAlpha (a), 9.0f);   // a drum ignores holding
         g.setColour (gold().withAlpha (0.35f * a));
         g.drawRoundedRectangle (166.0f, y + 50.0f, 298.0f, 118.0f, 5.0f, 0.8f);
         line (g, { { 77.0f, y + 100.0f }, { 166.0f, y + 100.0f } }, a);
